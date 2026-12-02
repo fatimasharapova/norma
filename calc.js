@@ -4,14 +4,9 @@
 (function (root) {
   "use strict";
 
-  // Округление до целого как в таблице ТЗ: ровно ,5 — к чётному (388,5 → 388; 215,5 → 216),
-  // всё остальное — к ближайшему. Так же округляет Python, на котором считались примеры ТЗ.
+  // Округление до целого как в Excel (функция ОКРУГЛ): ,5 и больше — вверх (342,5 → 343).
   function roundTZ(x) {
-    var r = Math.round(x * 1e6) / 1e6;
-    var f = Math.floor(r), d = r - f;
-    if (d > 0.5) return f + 1;
-    if (d < 0.5) return f;
-    return f % 2 === 0 ? f : f + 1;
+    return Math.floor(Math.round(x * 1e6) / 1e6 + 0.5);
   }
   function round10(x) {
     return roundTZ(x / 10) * 10;
@@ -112,7 +107,7 @@
 
     // Режим для белка и жиров: Набор / Поддержание / Снижение
     var macroMode = mode === "massa" ? "gain" : mode === "deficit" ? "cut" : "maintain";
-    var macroWeight = input.goal === "ozish" && t < w ? t : w;
+    var macroWeight = input.goal !== "massa" && t < w ? t : w;
 
     var proteinPerKg = S.protein_g_per_kg[macroMode][input.trainings];
     var protein = roundTZ(proteinPerKg * macroWeight);
@@ -139,9 +134,9 @@
     var carbsWarning = null;
     var guide = S.carbs_guide_g_per_kg[input.trainings];
     if (guide) {
-      var perKg = carbs / macroWeight;
+      var perKg = roundTZ(carbs / macroWeight * 10) / 10; // как в Excel: до 1 знака
       if (perKg < guide[0] || perKg > guide[1]) {
-        carbsWarning = "углеводы " + carbs + " г = " + (Math.round(perKg * 10) / 10) + " г/кг, ориентир " + guide[0] + "–" + guide[1] + " г/кг";
+        carbsWarning = "углеводы " + carbs + " г = " + perKg + " г/кг, ориентир " + guide[0] + "–" + guide[1] + " г/кг";
       }
     }
     // Massa без тренировок — показать предупреждение на экране результата
