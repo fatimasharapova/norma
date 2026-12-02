@@ -4,12 +4,17 @@
 (function (root) {
   "use strict";
 
-  // Округление «как в школе»: 0,5 и больше — вверх
-  function roundHalfUp(x) {
-    return Math.floor(Math.round(x * 1e6) / 1e6 + 0.5);
+  // Округление до целого как в таблице ТЗ: ровно ,5 — к чётному (388,5 → 388; 215,5 → 216),
+  // всё остальное — к ближайшему. Так же округляет Python, на котором считались примеры ТЗ.
+  function roundTZ(x) {
+    var r = Math.round(x * 1e6) / 1e6;
+    var f = Math.floor(r), d = r - f;
+    if (d > 0.5) return f + 1;
+    if (d < 0.5) return f;
+    return f % 2 === 0 ? f : f + 1;
   }
   function round10(x) {
-    return roundHalfUp(x / 10) * 10;
+    return roundTZ(x / 10) * 10;
   }
   function ceilSafe(x) {
     return Math.ceil(Math.round(x * 1e6) / 1e6);
@@ -25,7 +30,7 @@
 
   // Рост меньше 3 — это метры: 1,82 → 182
   function normalizeHeight(h) {
-    return h < 3 ? roundHalfUp(h * 1000) / 10 : h;
+    return h < 3 ? roundTZ(h * 1000) / 10 : h;
   }
 
   // Проверка шага 1. Возвращает ошибки по полям: null — всё хорошо.
@@ -80,7 +85,7 @@
     var base = S.activity_by_trainings[trainings];
     var bonus = S.work_bonus[work];
     if (base === undefined || bonus === undefined) throw new Error("bad activity");
-    return Math.min(roundHalfUp((base + bonus) * 1000) / 1000, S.max_activity);
+    return Math.min(roundTZ((base + bonus) * 1000) / 1000, S.max_activity);
   }
 
   // Главный расчёт. input: gender, age, height (см или м), weight, target, goal, trainings, work
@@ -105,18 +110,42 @@
     var kcal = round10(raw);
     if (floored && kcal < bmr) kcal = Math.ceil(bmr / 10) * 10; // не ниже базового обмена
 
+    // Режим для белка и жиров: Набор / Поддержание / Снижение
+    var macroMode = mode === "massa" ? "gain" : mode === "deficit" ? "cut" : "maintain";
     var macroWeight = input.goal === "ozish" && t < w ? t : w;
-    var protein = roundHalfUp(S.protein_g_per_kg * macroWeight);
-    var fatPerKg = S.fat_g_per_kg;
-    var fat = roundHalfUp(fatPerKg * macroWeight);
-    var carbs = roundHalfUp((kcal - 4 * protein - 9 * fat) / 4);
+
+    var proteinPerKg = S.protein_g_per_kg[macroMode][input.trainings];
+    var protein = roundTZ(proteinPerKg * macroWeight);
+
+    var fatMinKg = S.fat_min_g_per_kg[macroMode];
+    var fatMaxKg = S.fat_max_g_per_kg[macroMode];
+    var fatRaw = kcal * S.fat_percent_of_kcal / 100 / 9;
+    var fatLimit = null; // "min" или "max", если упёрлись в границу
+    if (fatRaw < fatMinKg * macroWeight) { fatRaw = fatMinKg * macroWeight; fatLimit = "min"; }
+    if (fatMaxKg !== null && fatMaxKg !== undefined && fatRaw > fatMaxKg * macroWeight) {
+      fatRaw = fatMaxKg * macroWeight; fatLimit = "max";
+    }
+    var fat = roundTZ(fatRaw);
+    var carbs = roundTZ((kcal - 4 * protein - 9 * fat) / 4);
     var lowCarb = false;
     if (carbs < S.min_carbs_g) {
       lowCarb = true;
-      fatPerKg = S.fat_g_per_kg_low_carb;
-      fat = roundHalfUp(fatPerKg * macroWeight);
-      carbs = roundHalfUp((kcal - 4 * protein - 9 * fat) / 4);
+      fatLimit = "min";
+      fat = roundTZ(fatMinKg * macroWeight);
+      carbs = roundTZ((kcal - 4 * protein - 9 * fat) / 4);
     }
+
+    // Проверка углеводов — только предупреждение для журнала, расчёт не меняем
+    var carbsWarning = null;
+    var guide = S.carbs_guide_g_per_kg[input.trainings];
+    if (guide) {
+      var perKg = carbs / macroWeight;
+      if (perKg < guide[0] || perKg > guide[1]) {
+        carbsWarning = "углеводы " + carbs + " г = " + (Math.round(perKg * 10) / 10) + " г/кг, ориентир " + guide[0] + "–" + guide[1] + " г/кг";
+      }
+    }
+    // Massa без тренировок — показать предупреждение на экране результата
+    var noTrainingWarning = mode === "massa" && input.trainings === "0";
 
     var weeks = null;
     if (mode === "massa" && t > w) weeks = ceilSafe((t - w) / S.massa_kg_per_week);
@@ -127,20 +156,24 @@
 
     return {
       height: height,
-      bmr: roundHalfUp(bmr),
+      bmr: roundTZ(bmr),
       coef: coef,
-      maint: roundHalfUp(maint),
+      maint: roundTZ(maint),
       mode: mode,
-      pct: roundHalfUp((mult - 1) * 100),
+      pct: roundTZ((mult - 1) * 100),
       floored: floored,
       kcal: kcal,
+      macroMode: macroMode,
       macroWeight: macroWeight,
-      proteinPerKg: S.protein_g_per_kg,
+      proteinPerKg: proteinPerKg,
       protein: protein,
-      fatPerKg: fatPerKg,
+      fatLimit: fatLimit,
+      fatPerKg: fatMinKg,
       fat: fat,
       carbs: carbs,
       lowCarb: lowCarb,
+      carbsWarning: carbsWarning,
+      noTrainingWarning: noTrainingWarning,
       weeks: weeks,
     };
   }
@@ -152,7 +185,7 @@
   }
 
   var api = {
-    roundHalfUp: roundHalfUp,
+    roundTZ: roundTZ,
     parseNumber: parseNumber,
     normalizeHeight: normalizeHeight,
     validateParams: validateParams,

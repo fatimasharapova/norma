@@ -203,6 +203,7 @@
     }
     var tipKey = "tip_" + a.body;
     var tip = TEXTS.ru[tipKey] ? '<div class="tip">' + esc(t(tipKey)) + "</div>" : "";
+    if (r.noTrainingWarning) tip = '<div class="warn">' + esc(t("warn_no_training")) + "</div>" + tip;
 
     return '<div class="content"><div class="topline"><div></div>' + langSwitch() + "</div>" +
       "<h1>" + esc(t("res_title")) + '</h1><p class="sub">' + esc(t("res_goal", { goal: t("goal_" + a.goal) })) + "</p>" +
@@ -273,6 +274,7 @@
       gender: v.gender, age: v.age, height: v.height, weight: v.weight, target: v.target,
       goal: state.a.goal, trainings: state.a.trainings, work: state.a.work,
     }, S);
+    if (state.result.carbsWarning && window.console) console.warn("Проверка углеводов: " + state.result.carbsWarning);
     state.copied = false;
     state.screen = "result";
     render(true);
