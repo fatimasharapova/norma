@@ -1,5 +1,5 @@
 // Логика теста «Моя норма»: экраны, проверки, результат.
-// Тексты — в texts/uz.js и texts/ru.js, коэффициенты — в settings.js, формулы — в calc.js.
+// Тексты — в uz.js и ru.js, коэффициенты — в settings.js, формулы — в calc.js.
 
 (function () {
   "use strict";
@@ -119,7 +119,8 @@
   function step2() {
     var html = '<h1>' + esc(t("s2_title")) + '</h1><p class="sub">' + esc(t("s2_sub")) + "</p>";
     BODY_TYPES.forEach(function (b) {
-      var img = "images/body-types/" + (b === "unknown" ? "unknown" : (g() === "f" ? "female-" : "male-") + b) + ".svg";
+      // картинки лежат рядом: male-lean.svg, female-heavy.svg, unknown.svg и т.д.
+      var img = (b === "unknown" ? "unknown" : (g() === "f" ? "female-" : "male-") + b) + ".svg";
       html += card("body", b, t("body_" + g() + "_" + b), t("body_" + g() + "_" + b + "_desc"), { img: img });
     });
     return html + errLine("body");
