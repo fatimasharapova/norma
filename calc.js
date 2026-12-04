@@ -120,7 +120,8 @@
     var mode, mult;
     if (input.goal === "massa") { mode = "massa"; mult = S.massa_multiplier; }
     else if (input.goal === "ozish") {
-      if (w - t <= S.ozish_recomposition_kg) { mode = "recomp"; mult = 1; }
+      // рекомпозиция — только при сбросе ≤ 5 кг И хотя бы 1 тренировке
+      if (w - t <= S.ozish_recomposition_kg && input.trainings !== "0") { mode = "recomp"; mult = 1; }
       else { mode = "deficit"; mult = deficitByBmi(bmi, S); }
     } else if (input.goal === "forma") { mode = "forma"; mult = S.forma_multiplier; }
     else throw new Error("bad goal");
