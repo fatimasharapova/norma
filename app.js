@@ -15,16 +15,17 @@
   var GOALS = ["massa", "ozish", "forma"];
   var TRAININGS = ["0", "1-2", "3-4", "5+"];
   var WORK = ["sitting", "standing", "physical"];
-  var HEALTH = ["kidney", "diabetes", "chronic", "pregnancy", "none"];
+  var HEALTH = ["kidney", "diabetes", "pregnancy", "lactation", "none"];
+  var FEMALE_ONLY = ["pregnancy", "lactation"];
   var FOOD = ["self", "plate", "menu"];
 
   // ---------- состояние ----------
   var state = {
     lang: pickLang(),
-    screen: "step", // step | doctor | result
+    screen: "step", // step | teen | result
     step: 1,
     a: loadAnswers(),
-    health: [], // ответы о здоровье нигде не сохраняются
+    health: [], // ответы о здоровье на телефоне не сохраняются, в бот уходят для расчёта
     errors: {},
     tried: false,
     result: null,
@@ -149,7 +150,7 @@
   function step5() {
     var html = '<h1>' + esc(t("s5_title")) + '</h1><p class="sub">' + esc(t("s5_sub")) + "</p>";
     HEALTH.forEach(function (h) {
-      if (h === "pregnancy" && g() !== "f") return;
+      if (FEMALE_ONLY.indexOf(h) >= 0 && g() !== "f") return;
       html += card("health", h, t("health_" + h), "", { multi: true });
     });
     return html + errLine("health");
@@ -167,10 +168,10 @@
       '<button class="btn-main" data-action="next">' + esc(t(state.step === 6 ? "btn_result" : "btn_next")) + "</button></div>";
   }
 
-  function doctorScreen() {
+  function teenScreen() {
     return '<div class="content"><div class="topline"><div></div>' + langSwitch() + '</div><div class="center-screen">' +
-      "<h1>" + esc(t("doctor_title")) + '</h1><p class="sub">' + esc(t("doctor_text")) + "</p></div></div>" +
-      '<div class="bottom"><button class="btn-main" data-action="doctor-ok">' + esc(t("doctor_btn")) + "</button></div>";
+      "<h1>" + esc(t("teen_title")) + '</h1><p class="sub">' + esc(t("teen_text")) + "</p></div></div>" +
+      '<div class="bottom"><button class="btn-main" data-action="teen-ok">' + esc(t("teen_btn")) + "</button></div>";
   }
 
   var ICONS = {
@@ -179,25 +180,41 @@
     carbs: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 21c-.6-3.5-.4-6.4.6-8.7C14 9 17 7.5 21 7.5c0 4-1.7 7-5 8.3-1.2.5-2.5.6-3.6.4l.1 4.8H12zM3 6c3.2 0 5.6 1.2 6.8 3.7.6 1.3.8 2.8.6 4.4-2.4.2-4.4-.3-5.8-1.6C3.4 11.3 3 9.2 3 6z"/></svg>',
     fat: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.5S5 10 5 14.5a7 7 0 0 0 14 0C19 10 12 2.5 12 2.5zm-2.5 13a1 1 0 0 1 1 1 2 2 0 0 0 2 2 1 1 0 1 1 0 2 4 4 0 0 1-4-4 1 1 0 0 1 1-1z"/></svg>',
   };
-  function tile(icon, label, value) {
+  function tile(icon, label, value, sub) {
     return '<div class="tile"><div class="tile-icon">' + ICONS[icon] + '</div><div><div class="tile-label">' + esc(label) +
-      '</div><div class="tile-value">' + esc(value) + "</div></div></div>";
+      '</div><div class="tile-value">' + esc(value) + "</div>" +
+      (sub ? '<div class="tile-sub">' + esc(sub) + "</div>" : "") + "</div></div>";
   }
 
   function resultScreen() {
     var a = state.a, r = state.result;
     var pct = r.pct > 0 ? "+" + r.pct + "%" : r.pct < 0 ? "−" + Math.abs(r.pct) + "%" : "0%";
+    var goalLine;
+    if (r.kcalRule === "pregnancy") goalLine = t("how_goal_pregnancy", { kcal: r.kcal });
+    else if (r.kcalRule === "lactation_plus") goalLine = t("how_goal_lactation_plus", { add: S.lactation_add_kcal, kcal: r.kcal });
+    else if (r.mode === "deficit") goalLine = t("how_goal_bmi", { pct: pct, bmi: num(r.bmi), kcal: r.kcal });
+    else goalLine = t("how_goal", { pct: pct, kcal: r.kcal });
+    if (r.lactationFloor) goalLine += " " + t("how_floor_lactation", { min: S.lactation_min_kcal });
+    else if (r.floored) goalLine += " " + t("how_floor_bmr");
+    var proteinLine;
+    if (r.proteinRule === "kidney") proteinLine = t("how_protein_kidney", { g: num(r.proteinPerKg), w: num(r.macroWeight), protein: r.protein });
+    else if (r.proteinRule === "pregnancy") proteinLine = t("how_protein_pregnancy", { g: num(r.proteinPerKg), w: num(r.macroWeight), protein: r.protein });
+    else if (r.proteinMin !== null) proteinLine = t("how_protein_range", { g: num(r.proteinPerKg), w: num(r.macroWeight), protein: r.protein, m: num(r.proteinMinPerKg), min: r.proteinMin });
+    else proteinLine = t("how_protein", { g: num(r.proteinPerKg), w: num(r.macroWeight), protein: r.protein });
     var how = "<li>" + esc(t("how_bmr", { bmr: r.bmr })) + "</li>" +
       "<li>" + esc(t("how_maint", { coef: num(r.coef), maint: r.maint })) + "</li>" +
-      "<li>" + esc(t(r.floored ? "how_goal_floored" : "how_goal", { pct: pct, kcal: r.kcal })) + "</li>" +
-      "<li>" + esc(t("how_protein", { g: num(r.proteinPerKg), w: num(r.macroWeight), protein: r.protein })) + "</li>" +
+      "<li>" + esc(goalLine) + "</li>" +
+      "<li>" + esc(proteinLine) + "</li>" +
       (r.lowCarb ? "<li>" + esc(t("how_fat_low", { g: num(r.fatPerKg), w: num(r.macroWeight), fat: r.fat })) + "</li>" : "");
+    var notes = r.notes.map(function (n) { return '<div class="tip">' + esc(t(n.key, n.vars)) + "</div>"; }).join("");
 
     var term;
     if (r.weeks) {
       term = '<div class="term"><div class="term-label">' + esc(t("weeks_title")) + ':</div><div class="term-value">' +
         esc(t("weeks_value", { n: r.weeks, word: weekWord(r.weeks) })) + "</div>" +
         (r.weeks > 52 ? '<div class="term-extra">' + esc(t(a.goal === "massa" ? "weeks_long_plus" : "weeks_long_minus")) + "</div>" : "") + "</div>";
+    } else if (r.kcalRule === "pregnancy" || r.kcalRule === "lactation_plus") {
+      term = "";
     } else {
       term = '<div class="term"><div class="term-text">' + esc(t(r.mode === "recomp" ? "recomp_text" : "forma_text")) + "</div></div>";
     }
@@ -208,10 +225,10 @@
     return '<div class="content"><div class="topline"><div></div>' + langSwitch() + "</div>" +
       "<h1>" + esc(t("res_title")) + '</h1><p class="sub">' + esc(t("res_goal", { goal: t("goal_" + a.goal) })) + "</p>" +
       tile("kcal", t("tile_kcal"), t("tile_kcal_value", { n: r.kcal })) +
-      tile("protein", t("tile_protein"), t("tile_g_value", { n: r.protein })) +
+      tile("protein", t("tile_protein"), t("tile_g_value", { n: C.proteinText(r) }), r.proteinMin !== null ? t("protein_range_hint") : "") +
       tile("carbs", t("tile_carbs"), t("tile_g_value", { n: r.carbs })) +
       tile("fat", t("tile_fat"), t("tile_g_value", { n: r.fat })) +
-      term + tip +
+      notes + term + tip +
       '<details class="how"><summary>' + esc(t("how_title")) + "</summary><ol>" + how + "</ol></details>" +
       '<p class="small">' + esc(t("res_note")) + "</p>" +
       '<div class="actions"><button class="btn-main" data-action="copy">' + esc(t("btn_copy")) + "</button>" +
@@ -224,7 +241,7 @@
   var app = document.getElementById("app");
   function render(scrollTop) {
     document.documentElement.lang = state.lang;
-    app.innerHTML = state.screen === "doctor" ? doctorScreen() : state.screen === "result" ? resultScreen() : stepScreen();
+    app.innerHTML = state.screen === "teen" ? teenScreen() : state.screen === "result" ? resultScreen() : stepScreen();
     if (scrollTop) window.scrollTo(0, 0);
   }
 
@@ -255,9 +272,8 @@
     if (!validate()) { render(false); scrollToError(); return; }
     state.tried = false;
     saveAnswers();
-    if (state.step === 5) {
-      var age = C.validateParams(state.a, S).values.age;
-      if (C.needsDoctor(age, state.health, S)) { state.screen = "doctor"; render(true); return; }
+    if (state.step === 1 && C.isTeen(C.validateParams(state.a, S).values.age, S)) {
+      state.screen = "teen"; render(true); return;
     }
     if (state.step === 6) { showResult(); return; }
     state.step += 1;
@@ -272,9 +288,12 @@
     var v = C.validateParams(state.a, S).values;
     state.result = C.calculate({
       gender: v.gender, age: v.age, height: v.height, weight: v.weight, target: v.target,
-      goal: state.a.goal, trainings: state.a.trainings, work: state.a.work,
+      goal: state.a.goal, trainings: state.a.trainings, work: state.a.work, health: state.health,
     }, S);
-    if (state.result.carbsWarning && window.console) console.warn("Проверка углеводов: " + state.result.carbsWarning);
+    if (window.console) {
+      if (state.result.carbsWarning) console.warn("Проверка углеводов: " + state.result.carbsWarning);
+      if (state.result.diabetesWarning) console.warn(state.result.diabetesWarning);
+    }
     state.copied = false;
     state.screen = "result";
     render(true);
@@ -306,13 +325,14 @@
     document.body.removeChild(ta);
   }
 
-  // В бот уходят только ответы для расчёта. Ответы о здоровье не отправляются.
+  // В бот уходят ответы для расчёта, включая отметки шага 5 — без них бот не посчитает норму так же.
   function saveToBot() {
     var a = state.a, v = C.validateParams(a, S).values;
     var payload = {
       v: 1, lang: state.lang, gender: v.gender, age: String(v.age), height: String(v.height),
       weight: String(v.weight), target: String(v.target), body: a.body, goal: a.goal,
       trainings: a.trainings, work: a.work, food: a.food,
+      health: C.cleanHealth(state.health, v.gender),
     };
     if (inTelegram && tg.sendData) {
       try { tg.sendData(JSON.stringify(payload)); return; } catch (e) {}
@@ -333,7 +353,7 @@
     if (b.dataset.pick) {
       var group = b.dataset.pick;
       state.a[group] = b.dataset.value;
-      if (group === "gender" && b.dataset.value === "m") state.health = state.health.filter(function (h) { return h !== "pregnancy"; });
+      if (group === "gender" && b.dataset.value === "m") state.health = state.health.filter(function (h) { return FEMALE_ONLY.indexOf(h) < 0; });
       if (state.tried) validate(); else if (group === "goal") delete state.errors.goalWeight;
       if (group === "goal" || group === "body" || group === "food") delete state.errors[group];
       saveAnswers(); render(false); return;
@@ -343,7 +363,13 @@
       if (h === "none") state.health = list.indexOf("none") >= 0 ? [] : ["none"];
       else {
         list = list.filter(function (x) { return x !== "none"; });
-        state.health = list.indexOf(h) >= 0 ? list.filter(function (x) { return x !== h; }) : list.concat(h);
+        if (list.indexOf(h) >= 0) list = list.filter(function (x) { return x !== h; });
+        else {
+          // беременность и кормление вместе выбрать нельзя
+          if (FEMALE_ONLY.indexOf(h) >= 0) list = list.filter(function (x) { return FEMALE_ONLY.indexOf(x) < 0; });
+          list = list.concat(h);
+        }
+        state.health = list;
       }
       delete state.errors.health; render(false); return;
     }
@@ -351,7 +377,7 @@
     switch (b.dataset.action) {
       case "next": next(); break;
       case "back": state.errors = {}; state.step = Math.max(1, state.step - 1); render(true); break;
-      case "doctor-ok": if (inTelegram) tg.close(); else restart(); break;
+      case "teen-ok": if (inTelegram) tg.close(); else restart(); break;
       case "copy": copyReport(); break;
       case "save": saveToBot(); break;
       case "restart": restart(); break;

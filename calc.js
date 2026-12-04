@@ -63,10 +63,21 @@
     return false;
   }
 
-  // Шаг 5: нужно к врачу? (что-то отмечено, кроме «ничего», или младше 18)
-  function needsDoctor(age, health, S) {
-    var flagged = (health || []).some(function (h) { return h !== "none"; });
-    return flagged || age < S.adult_age;
+  // Младше 18 — экран «Для подростков…», расчёт не показываем
+  function isTeen(age, S) {
+    return age < S.adult_age;
+  }
+
+  // Шаг 5: оставляем только допустимые отметки. Беременность и кормление — только у женщин
+  // и не вместе; «Ничего из этого» снимает остальное.
+  var HEALTH_KEYS = ["kidney", "diabetes", "pregnancy", "lactation"];
+  function cleanHealth(health, gender) {
+    var list = (health || []).filter(function (h) { return HEALTH_KEYS.indexOf(h) >= 0; });
+    if (gender !== "f") list = list.filter(function (h) { return h !== "pregnancy" && h !== "lactation"; });
+    if (list.indexOf("pregnancy") >= 0 && list.indexOf("lactation") >= 0) {
+      list = list.filter(function (h) { return h !== "lactation"; });
+    }
+    return list;
   }
 
   // Шаг 2 → какую цель подсветить на шаге 3 (одинаково для мужчин и женщин)
@@ -83,100 +94,181 @@
     return Math.min(roundTZ((base + bonus) * 1000) / 1000, S.max_activity);
   }
 
-  // Главный расчёт. input: gender, age, height (см или м), weight, target, goal, trainings, work
+  function deficitByBmi(bmi, S) {
+    if (bmi >= S.bmi_obese_from) return S.deficit_bmi_obese;
+    if (bmi >= S.bmi_overweight_from) return S.deficit_bmi_overweight;
+    return S.deficit_bmi_normal;
+  }
+
+  // Главный расчёт.
+  // input: gender, age, height (см или м), weight, target, goal, trainings, work, health (список отметок шага 5)
   function calculate(input, S) {
+    var g = input.gender === "f" ? "f" : "m";
     var height = normalizeHeight(input.height);
     var w = input.weight, t = input.target;
-    var bmr = 10 * w + 6.25 * height - 5 * input.age + (input.gender === "m" ? 5 : -161);
+    var health = cleanHealth(input.health, g);
+    var has = function (h) { return health.indexOf(h) >= 0; };
+    var pregnant = has("pregnancy"), lactating = has("lactation");
+    var diabetes = has("diabetes"), kidney = has("kidney");
+
+    var bmr = 10 * w + 6.25 * height - 5 * input.age + (g === "m" ? 5 : -161);
     var coef = activityCoef(input.trainings, input.work, S);
     var maint = bmr * coef;
+    var bmi = w / Math.pow(height / 100, 2);
 
+    // 1) Обычный режим по цели
     var mode, mult;
     if (input.goal === "massa") { mode = "massa"; mult = S.massa_multiplier; }
     else if (input.goal === "ozish") {
       if (w - t <= S.ozish_recomposition_kg) { mode = "recomp"; mult = 1; }
-      else { mode = "deficit"; mult = S.ozish_multiplier; }
+      else { mode = "deficit"; mult = deficitByBmi(bmi, S); }
     } else if (input.goal === "forma") { mode = "forma"; mult = S.forma_multiplier; }
     else throw new Error("bad goal");
 
-    var raw = maint * mult;
-    var floored = false;
-    if (mode === "deficit" && raw < bmr) { raw = bmr; floored = true; }
-    var kcal = round10(raw);
-    if (floored && kcal < bmr) kcal = Math.ceil(bmr / 10) * 10; // не ниже базового обмена
-
-    // Режим для белка и жиров: Набор / Поддержание / Снижение
-    var macroMode = mode === "massa" ? "gain" : mode === "deficit" ? "cut" : "maintain";
-    var macroWeight = input.goal !== "massa" && t < w ? t : w;
-
-    var proteinPerKg = S.protein_g_per_kg[macroMode][input.trainings];
-    var protein = roundTZ(proteinPerKg * macroWeight);
-
-    var fatMinKg = S.fat_min_g_per_kg[macroMode];
-    var fatMaxKg = S.fat_max_g_per_kg[macroMode];
-    var fatRaw = kcal * S.fat_percent_of_kcal / 100 / 9;
-    var fatLimit = null; // "min" или "max", если упёрлись в границу
-    if (fatRaw < fatMinKg * macroWeight) { fatRaw = fatMinKg * macroWeight; fatLimit = "min"; }
-    if (fatMaxKg !== null && fatMaxKg !== undefined && fatRaw > fatMaxKg * macroWeight) {
-      fatRaw = fatMaxKg * macroWeight; fatLimit = "max";
+    // 2) Калории с учётом особых случаев
+    var kcalRule = "normal"; // normal | pregnancy | lactation_plus | lactation_capped
+    var raw;
+    if (pregnant) {
+      kcalRule = "pregnancy"; mult = 1; raw = maint;
+    } else if (lactating && mode !== "deficit") {
+      kcalRule = "lactation_plus"; raw = maint + S.lactation_add_kcal;
+    } else {
+      if (lactating && mult < S.lactation_max_deficit_multiplier) {
+        mult = S.lactation_max_deficit_multiplier; kcalRule = "lactation_capped";
+      }
+      raw = maint * mult;
     }
+    var floored = false;
+    if (raw < bmr) { raw = bmr; floored = true; }
+    var kcal = round10(raw);
+    if (kcal < bmr) { kcal = Math.ceil(bmr / 10) * 10; floored = true; } // никогда не ниже базового обмена
+    var lactationFloor = false;
+    if (lactating && kcal < S.lactation_min_kcal) { kcal = S.lactation_min_kcal; lactationFloor = true; }
+
+    // 3) Режим и вес для белка и жиров
+    var macroMode = mode === "massa" ? "gain" : mode === "deficit" ? "cut" : "maintain";
+    if (pregnant || kcalRule === "lactation_plus") macroMode = "maintain";
+    var macroWeight = input.goal !== "massa" && t < w ? t : w;
+    if (pregnant) macroWeight = w; // при беременности — от текущего веса
+
+    // 4) Белок: цель по таблице и минимум коридора
+    var proteinRule = "table"; // table | pregnancy | kidney
+    var proteinPerKg = S.protein_g_per_kg[g][macroMode][input.trainings];
+    if (pregnant) { proteinRule = "pregnancy"; proteinPerKg = S.pregnancy_protein_g_per_kg; }
+    if (kidney) { proteinRule = "kidney"; proteinPerKg = S.kidney_protein_g_per_kg; } // почки строже — побеждают
+    var protein = roundTZ(proteinPerKg * macroWeight);
+    var proteinMin = null, proteinMinPerKg = null;
+    if (proteinRule === "table" && proteinPerKg > S.protein_min_g_per_kg[g]) {
+      proteinMinPerKg = S.protein_min_g_per_kg[g];
+      proteinMin = roundTZ(proteinMinPerKg * macroWeight);
+    }
+
+    // 5) Жиры: % калорий, затем границы на вес для расчёта
+    var fr = S.fat[g][macroMode];
+    var fatMax = fr.max === null || fr.max === undefined ? null : fr.max * macroWeight;
+    var fatRaw = kcal * fr.percent / 100 / 9;
+    var fatLimit = null; // "min" или "max", если упёрлись в границу
+    if (fatRaw < fr.min * macroWeight) { fatRaw = fr.min * macroWeight; fatLimit = "min"; }
+    if (fatMax !== null && fatRaw > fatMax) { fatRaw = fatMax; fatLimit = "max"; }
     var fat = roundTZ(fatRaw);
+
+    // 6) Углеводы — остаток; меньше порога → жиры на нижнюю границу
     var carbs = roundTZ((kcal - 4 * protein - 9 * fat) / 4);
     var lowCarb = false;
     if (carbs < S.min_carbs_g) {
-      lowCarb = true;
-      fatLimit = "min";
-      fat = roundTZ(fatMinKg * macroWeight);
+      lowCarb = true; fatLimit = "min";
+      fat = roundTZ(fr.min * macroWeight);
       carbs = roundTZ((kcal - 4 * protein - 9 * fat) / 4);
     }
 
-    // Проверка углеводов — только предупреждение для журнала, расчёт не меняем
+    // 7) Диабет: углеводы не больше 45% калорий — лишнее переносим в жиры (с потолками)
+    var diabetesWarning = null;
+    if (diabetes) {
+      var maxCarbKcal = kcal * S.diabetes_max_carbs_percent / 100;
+      var carbKcal = kcal - 4 * protein - 9 * fat;
+      if (carbKcal > maxCarbKcal) {
+        var fatWanted = fat + (carbKcal - maxCarbKcal) / 9;
+        var fatCap = kcal * S.diabetes_max_fat_percent / 100 / 9;
+        if (fatMax !== null) fatCap = Math.min(fatCap, fatMax);
+        fat = roundTZ(Math.min(fatWanted, fatCap));
+        if (fatWanted > fatCap) fatLimit = fatMax !== null && fatMax <= fatCap ? "max" : "diabetes";
+        carbs = roundTZ((kcal - 4 * protein - 9 * fat) / 4);
+        if (carbs * 4 > maxCarbKcal + 2) {
+          diabetesWarning = "диабет: углеводы " + carbs + " г = " + roundTZ(carbs * 400 / kcal) +
+            "% калорий, опустить до " + S.diabetes_max_carbs_percent + "% не дали границы жиров";
+        }
+      }
+    }
+
+    // 8) Проверка углеводов по ориентиру — только для журнала
     var carbsWarning = null;
     var guide = S.carbs_guide_g_per_kg[input.trainings];
     if (guide) {
-      var perKg = roundTZ(carbs / macroWeight * 10) / 10; // как в Excel: до 1 знака
+      var perKg = roundTZ(carbs / macroWeight * 10) / 10;
       if (perKg < guide[0] || perKg > guide[1]) {
         carbsWarning = "углеводы " + carbs + " г = " + perKg + " г/кг, ориентир " + guide[0] + "–" + guide[1] + " г/кг";
       }
     }
-    // Massa без тренировок — показать предупреждение на экране результата
-    var noTrainingWarning = mode === "massa" && input.trainings === "0";
+    var noTrainingWarning = input.goal === "massa" && input.trainings === "0";
 
+    // 9) Срок до цели
     var weeks = null;
-    if (mode === "massa" && t > w) weeks = ceilSafe((t - w) / S.massa_kg_per_week);
-    if (mode === "deficit") {
-      var perWeek = (maint - kcal) * 7 / S.kcal_per_kg;
-      if (perWeek > 0) weeks = ceilSafe((w - t) / perWeek);
+    if (!pregnant && kcalRule !== "lactation_plus") {
+      if (mode === "massa" && t > w) weeks = ceilSafe((t - w) / S.massa_kg_per_week);
+      if (mode === "deficit") {
+        var perWeek = (maint - kcal) * 7 / S.kcal_per_kg;
+        if (perWeek > 0) weeks = ceilSafe((w - t) / perWeek);
+      }
     }
+
+    // 10) Строки под нормой
+    var notes = [];
+    if (pregnant) notes.push({ key: "note_pregnancy", vars: { k2: S.pregnancy_add_kcal_2nd_trimester, k3: S.pregnancy_add_kcal_3rd_trimester } });
+    if (lactating) notes.push({ key: "note_lactation", vars: { x: round10(maint + S.lactation_add_kcal) } });
+    if (diabetes) notes.push({ key: "note_diabetes", vars: {} });
 
     return {
       height: height,
+      bmi: roundTZ(bmi * 10) / 10,
       bmr: roundTZ(bmr),
       coef: coef,
       maint: roundTZ(maint),
       mode: mode,
+      kcalRule: kcalRule,
       pct: roundTZ((mult - 1) * 100),
       floored: floored,
+      lactationFloor: lactationFloor,
       kcal: kcal,
+      health: health,
       macroMode: macroMode,
       macroWeight: macroWeight,
+      proteinRule: proteinRule,
       proteinPerKg: proteinPerKg,
       protein: protein,
+      proteinMinPerKg: proteinMinPerKg,
+      proteinMin: proteinMin,
       fatLimit: fatLimit,
-      fatPerKg: fatMinKg,
+      fatPerKg: fr.min,
       fat: fat,
       carbs: carbs,
       lowCarb: lowCarb,
       carbsWarning: carbsWarning,
+      diabetesWarning: diabetesWarning,
       noTrainingWarning: noTrainingWarning,
       weeks: weeks,
+      notes: notes,
     };
   }
 
+  // Белок для показа: «99–112» или «84»
+  function proteinText(result) {
+    return result.proteinMin !== null ? result.proteinMin + "–" + result.protein : String(result.protein);
+  }
+
   // Строка для чата интенсива
-  var GOAL_REPORT = { massa: "Massa", ozish: "Ozish", forma: "Forma saqlash" };
+  var GOAL_REPORT = { massa: "Mushak yig‘ish", ozish: "Ozish", forma: "Forma saqlash" };
   function reportLine(goal, result) {
-    return "#kun1 · " + GOAL_REPORT[goal] + " · norma " + result.kcal + " kkal · oqsil " + result.protein + " g";
+    return "#kun1 · " + GOAL_REPORT[goal] + " · norma " + result.kcal + " kkal · oqsil " + proteinText(result) + " g";
   }
 
   var api = {
@@ -185,8 +277,11 @@
     normalizeHeight: normalizeHeight,
     validateParams: validateParams,
     goalWeightProblem: goalWeightProblem,
-    needsDoctor: needsDoctor,
+    isTeen: isTeen,
+    cleanHealth: cleanHealth,
     recommendedGoal: recommendedGoal,
+    deficitByBmi: deficitByBmi,
+    proteinText: proteinText,
     activityCoef: activityCoef,
     calculate: calculate,
     reportLine: reportLine,

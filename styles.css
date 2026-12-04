@@ -92,6 +92,7 @@ h1 { font-size: 28px; line-height: 1.15; font-weight: 800; text-transform: upper
 .tile-icon svg { width: 26px; height: 26px; }
 .tile-label { color: #A79E9C; font-weight: 600; font-size: 15px; }
 .tile-value { font-weight: 700; font-size: 21px; }
+.tile-sub { color: var(--muted); font-size: 13px; margin-top: 2px; }
 .term { background: var(--accent); color: #fff; border-radius: 18px; padding: 16px; text-align: center; margin: 4px 0 10px; }
 .term-label { opacity: .85; font-size: 15px; }
 .term-value { font-size: 34px; font-weight: 800; text-transform: uppercase; letter-spacing: .01em; }
